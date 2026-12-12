@@ -61,4 +61,4 @@ else:
     jni = ctypes.CDLL(str(bridge))
     for method in ("nativeOpen", "nativeClose", "nativeDetect", "nativeRecognize"):
         getattr(jni, "Java_com_mrl_pixiv_common_repository_manga_MangaOrt_" + method)
-print(target, "JNI 校验通过")
+print(target, "JNI verification passed")
