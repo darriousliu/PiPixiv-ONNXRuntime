@@ -1,0 +1,71 @@
+name: Verify PiPixiv JNI
+on:
+  workflow_dispatch:
+    inputs:
+      runId:
+        description: '本仓库已通过四平台构建的工作流运行 ID'
+        type: string
+        required: true
+      appCommit:
+        description: '已审核的 PiPixiv JNI 源码提交'
+        type: string
+        default: 'b31aed0151b811f5835998b93dcaf9f9cd27984c'
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android-arm64-v8a
+            runner: ubuntu-latest
+          - target: linux-x86_64
+            runner: ubuntu-22.04
+          - target: macos-arm64
+            runner: macos-latest
+          - target: windows-x86_64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 校验工作流来源和待编译的提交
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.runId }}
+          APP_SHA: ${{ inputs.appCommit }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$APP_SHA" =~ ^[a-f0-9]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | \
+            jq -e '.path == ".github/workflows/sdk.yml" and .head_branch == "main" and .event == "workflow_dispatch" and .conclusion == "success"'
+      - uses: actions/checkout@v7
+        with:
+          repository: darriousliu/PiPixiv
+          ref: ${{ inputs.appCommit }}
+          path: app
+          sparse-checkout: native/manga-vision
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runId }}
+          name: release
+          path: output
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - if: matrix.target == 'android-arm64-v8a'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'ndk;28.2.13676358'
+          log-accepted-android-sdk-licenses: false
+      - run: python verify_jni.py ${{ matrix.target }}
