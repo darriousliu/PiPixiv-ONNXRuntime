@@ -180,12 +180,12 @@ def build_jni(target, src, ort_config_dir, raw_ort_lib, ort_bin_dir, jni_headers
     cmake_args = [
         "cmake",
         "-S",
-        ROOT / "jni",
+        (ROOT / "jni").as_posix(),
         "-B",
-        jni_build_dir,
-        f"-DORT_SRC={src}",
-        f"-DORT_BUILD_CONFIG_DIR={ort_config_dir}",
-        f"-DJNI_HEADERS_DIR={jni_headers_dir}",
+        jni_build_dir.as_posix(),
+        f"-DORT_SRC={src.as_posix()}",
+        f"-DORT_BUILD_CONFIG_DIR={ort_config_dir.as_posix()}",
+        f"-DJNI_HEADERS_DIR={jni_headers_dir.as_posix()}",
     ]
     if win:
         cmake_args += [
@@ -193,18 +193,18 @@ def build_jni(target, src, ort_config_dir, raw_ort_lib, ort_bin_dir, jni_headers
             generator,
             "-A",
             "x64",
-            f"-DORT_IMPORT_LIB={ort_bin_dir / 'onnxruntime.lib'}",
+            f"-DORT_IMPORT_LIB={(ort_bin_dir / 'onnxruntime.lib').as_posix()}",
         ]
     else:
         cmake_args += [
             "-G",
             "Ninja",
             f"-DCMAKE_BUILD_TYPE={CONFIG}",
-            f"-DORT_LIBRARY={raw_ort_lib}",
+            f"-DORT_LIBRARY={raw_ort_lib.as_posix()}",
         ]
         if android:
             cmake_args += [
-                f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build/cmake/android.toolchain.cmake'}",
+                f"-DCMAKE_TOOLCHAIN_FILE={(ndk / 'build/cmake/android.toolchain.cmake').as_posix()}",
                 "-DANDROID_PLATFORM=android-26",
                 f"-DANDROID_ABI={arch}",
                 "-DANDROID_STL=none",
