@@ -56,6 +56,8 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.run_build == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/sdk.yml
 
   publish:

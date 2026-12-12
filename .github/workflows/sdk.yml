@@ -95,7 +95,7 @@ jobs:
           compression-level: 0
 
   draft:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.inputs.draft == 'true'
     needs: verify
     runs-on: ubuntu-latest
     permissions:
