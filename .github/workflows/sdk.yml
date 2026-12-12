@@ -1,0 +1,91 @@
+name: Build minimal ONNX Runtime
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: '全部平台验证通过后创建草稿'
+        type: boolean
+        default: false
+  pull_request:
+    paths: ['*.py', 'requirements.txt', 'runtime.json', 'visual.config', '.github/workflows/sdk.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android-arm64-v8a
+            runner: ubuntu-latest
+          - target: linux-x86_64
+            runner: ubuntu-22.04
+          - target: macos-arm64
+            runner: macos-latest
+          - target: windows-x86_64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: matrix.target == 'android-arm64-v8a'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'ndk;28.2.13676358'
+          log-accepted-android-sdk-licenses: false
+      - if: matrix.target == 'android-arm64-v8a'
+        run: python build.py android --sdk "$ANDROID_HOME" --ndk "$ANDROID_HOME/ndk/28.2.13676358"
+      - if: matrix.target != 'android-arm64-v8a'
+        run: python build.py desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-${{ matrix.target }}
+          path: build/output/ort-${{ matrix.target }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sdk-*
+          merge-multiple: true
+          path: output
+      - run: python3 sdk.py output
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: output
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: output
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(jq -r .tag output/manifest.json)
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "PiPixiv ONNX Runtime $tag" \
+            --notes "Minimal ONNX Runtime SDK for PiPixiv. See manifest.json for operator configuration and archive checksums. Each ZIP includes headers, the shared runtime and third-party notices." \
+            output/manifest.json output/*.zip
