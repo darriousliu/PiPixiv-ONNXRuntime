@@ -1,0 +1,123 @@
+name: Publish to Maven Central
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      runId:
+        description: '已通过四平台验证的 sdk.yml 运行 ID；留空则直接构建并发布'
+        type: string
+        default: ''
+      publishingType:
+        description: 'Sonatype Central Portal 发布模式'
+        type: choice
+        default: AUTOMATIC
+        options:
+          - AUTOMATIC
+          - USER_MANAGED
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      run_build: ${{ steps.check.outputs.run_build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.runId }}
+        run: |
+          set -euo pipefail
+          expected_tag="v$(jq -r '"\(.ortVersion).\(.revision)"' runtime.json)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${expected_tag}" ]]; then
+            echo "标签 ${GITHUB_REF_NAME} 与 runtime.json 声明版本 ${expected_tag} 不一致" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${RUN_ID}" ]]; then
+            [[ "${RUN_ID}" =~ ^[0-9]+$ ]]
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" | \
+              jq -e '.path == ".github/workflows/sdk.yml" and .head_branch == "main" and .conclusion == "success"'
+            echo "run_build=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run_build=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.run_build == 'true'
+    uses: ./.github/workflows/sdk.yml
+
+  publish:
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: needs.prepare.outputs.run_build == 'false'
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.runId }}
+          name: maven-artifacts
+          path: output
+      - if: needs.prepare.outputs.run_build == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: maven-artifacts
+          path: output
+      - run: |
+          set -euo pipefail
+          expected_tag="v$(jq -r '"\(.ortVersion).\(.revision)"' runtime.json)"
+          actual_tag="$(jq -r .tag output/manifest.json)"
+          if [[ "${actual_tag}" != "${expected_tag}" ]]; then
+            echo "制品标签 ${actual_tag} 与 runtime.json 版本 ${expected_tag} 不一致" >&2
+            exit 1
+          fi
+          python3 sdk.py verify output
+      - env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          PUBLISHING_TYPE: ${{ inputs.publishingType || 'AUTOMATIC' }}
+        run: python3 publish_central.py output --publishing-type "${PUBLISHING_TYPE}"
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(jq -r .tag output/manifest.json)
+          notes="Minimal ONNX Runtime Java/Android Maven artifacts for PiPixiv (io.github.darriousliu). See manifest.json for operator configuration and artifact checksums."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+              output/manifest.json output/*.aar output/*.jar output/*.pom
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
+              --draft=false --latest \
+              --title "PiPixiv ONNX Runtime $tag" \
+              --notes "$notes"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+              --title "PiPixiv ONNX Runtime $tag" \
+              --notes "$notes" \
+              output/manifest.json output/*.aar output/*.jar output/*.pom
+          fi

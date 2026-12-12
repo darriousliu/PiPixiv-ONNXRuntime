@@ -28,5 +28,5 @@ jobs:
           existing=$(gh issue list --state all --search "in:title \"$title\"" --json title | jq --arg t "$title" 'any(.[]; .title == $t)')
           if [[ "$existing" == false ]]; then
             gh issue create --title "$title" \
-              --body "请审核 [上游版本](https://github.com/microsoft/onnxruntime/releases/tag/$latest) 及其提交、裁剪算子和 ABI。更新 runtime.json 后验证四个平台、配套模型、许可和 PiPixiv JNI。"
+              --body "请审核 [上游版本](https://github.com/microsoft/onnxruntime/releases/tag/$latest) 及其提交、裁剪算子和 ABI。更新 runtime.json 后验证四个平台的精简 Maven 制品、配套模型与许可声明。"
           fi
